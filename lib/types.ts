@@ -65,3 +65,10 @@ export interface JobArea {
   width: number // in inches
   height: number // in inches
 }
+
+// Info about a shape's placement on a slab (used for texture preview in Job tab)
+export interface ShapePlacementInfo {
+  slab: Slab
+  placement: SlabPlacement
+  tabId: string
+}

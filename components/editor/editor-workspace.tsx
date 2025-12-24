@@ -4,7 +4,7 @@ import { Toolbar } from "./toolbar"
 import { PropertiesPanel } from "./properties-panel"
 import { SlabShapeList } from "./slab-shape-list"
 import { Canvas } from "./canvas"
-import type { Tab, Shape, ShapeGroup, JobArea, SlabPlacement } from "@/lib/types"
+import type { Tab, Shape, ShapeGroup, JobArea, SlabPlacement, ShapePlacementInfo } from "@/lib/types"
 
 interface EditorWorkspaceProps {
   tab: Tab
@@ -30,6 +30,7 @@ interface EditorWorkspaceProps {
   onSelectPlacement: (placementId: string | null) => void
   onDragShapeStart: (shape: Shape) => void
   draggingShape: Shape | null
+  shapePlacementMap: Map<string, ShapePlacementInfo>
 }
 
 export function EditorWorkspace({
@@ -56,6 +57,7 @@ export function EditorWorkspace({
   onSelectPlacement,
   onDragShapeStart,
   draggingShape,
+  shapePlacementMap,
 }: EditorWorkspaceProps) {
   const isSlabTab = tab.type === "slab"
 
@@ -95,6 +97,7 @@ export function EditorWorkspace({
         selectedPlacementId={selectedPlacementId}
         onSelectPlacement={onSelectPlacement}
         draggingShape={draggingShape}
+        shapePlacementMap={shapePlacementMap}
       />
       {isSlabTab ? (
         <SlabShapeList

@@ -1,12 +1,12 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useMemo } from "react"
 import { EditorHeader } from "./editor/editor-header"
 import { EditorTabs } from "./editor/editor-tabs"
 import { EditorWorkspace } from "./editor/editor-workspace"
 import { SlabSelectionModal } from "./editor/slab-selection-modal"
 import { JobSettingsModal } from "./editor/job-settings-modal"
-import type { Tab, Slab, Shape, ShapeGroup, JobArea, SlabPlacement } from "@/lib/types"
+import type { Tab, Slab, Shape, ShapeGroup, JobArea, SlabPlacement, ShapePlacementInfo } from "@/lib/types"
 
 const INITIAL_SLABS: Slab[] = [
   {
@@ -68,6 +68,27 @@ export function StoneEditor() {
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const jobTab = tabs.find((tab) => tab.id === "job")
   const jobShapes = jobTab?.shapes || []
+
+  // Compute mapping from shapeId to placement info (slab + position)
+  // This is used to show slab textures on shapes in the Job tab
+  const shapePlacementMap = useMemo(() => {
+    const map = new Map<string, ShapePlacementInfo>()
+    tabs.forEach((tab) => {
+      if (tab.type === "slab" && tab.slab && tab.placements) {
+        tab.placements.forEach((placement) => {
+          // First placement wins (shape can only be on one slab)
+          if (!map.has(placement.shapeId)) {
+            map.set(placement.shapeId, {
+              slab: tab.slab!,
+              placement,
+              tabId: tab.id,
+            })
+          }
+        })
+      }
+    })
+    return map
+  }, [tabs])
 
   const handleAddSlab = useCallback((slab: Slab) => {
     const newTab: Tab = {
@@ -274,6 +295,7 @@ export function StoneEditor() {
           onSelectPlacement={setSelectedPlacementId}
           onDragShapeStart={setDraggingShape}
           draggingShape={draggingShape}
+          shapePlacementMap={shapePlacementMap}
         />
       )}
       <SlabSelectionModal

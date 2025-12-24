@@ -1,8 +1,9 @@
 "use client"
-import { useRef, useEffect, useState, useCallback } from "react"
+import { useRef, useEffect, useState, useCallback, useMemo } from "react"
 import Konva from "konva"
-import type { Tab, Shape, ShapeGroup, JobArea, SlabPlacement } from "@/lib/types"
+import type { Tab, Shape, ShapeGroup, JobArea, SlabPlacement, ShapePlacementInfo } from "@/lib/types"
 import { PIXELS_PER_INCH, PIXELS_PER_FOOT, inchesToPixels } from "@/lib/types"
+import { CutShapePreview } from "./cut-shape-preview"
 
 const GRID_SIZE = PIXELS_PER_INCH // 1 inch = 10px (minor grid)
 const MAJOR_GRID_SIZE = PIXELS_PER_FOOT // 1 foot = 120px (major grid)
@@ -30,6 +31,7 @@ interface CanvasProps {
   selectedPlacementId?: string | null
   onSelectPlacement?: (placementId: string | null) => void
   draggingShape?: Shape | null
+  shapePlacementMap?: Map<string, ShapePlacementInfo>
 }
 
 export function Canvas({
@@ -55,6 +57,7 @@ export function Canvas({
   selectedPlacementId,
   onSelectPlacement,
   draggingShape,
+  shapePlacementMap,
 }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const konvaContainerRef = useRef<HTMLDivElement | null>(null)
@@ -66,7 +69,9 @@ export function Canvas({
   const shapesMapRef = useRef<Map<string, Konva.Shape>>(new Map())
   const groupsMapRef = useRef<Map<string, Konva.Group>>(new Map())
   const placementsMapRef = useRef<Map<string, Konva.Group>>(new Map())
+  const slabImagesRef = useRef<Map<string, HTMLImageElement>>(new Map())
   const [canvasSize, setCanvasSize] = useState({ width: 800, height: 600 })
+  const [loadedSlabImages, setLoadedSlabImages] = useState<Set<string>>(new Set())
 
   const shapesRef = useRef(shapes)
   const groupsRef = useRef(groups)
@@ -82,11 +87,25 @@ export function Canvas({
   const selectedPlacementIdRef = useRef(selectedPlacementId)
   const onSelectPlacementRef = useRef(onSelectPlacement)
   const jobShapesRef = useRef(jobShapes)
+  const shapePlacementMapRef = useRef(shapePlacementMap)
 
   const zoomRef = useRef(zoom)
   const stagePositionRef = useRef(stagePosition)
 
   const isSlabTab = tab.type === "slab"
+
+  // Get selected placement and corresponding shape for cut preview
+  const selectedPlacementData = useMemo(() => {
+    if (!isSlabTab || !selectedPlacementId || !tab.slab) return null
+    
+    const placement = placements.find((p) => p.id === selectedPlacementId)
+    if (!placement) return null
+    
+    const shape = jobShapes.find((s) => s.id === placement.shapeId)
+    if (!shape) return null
+    
+    return { placement, shape, slab: tab.slab }
+  }, [isSlabTab, selectedPlacementId, placements, jobShapes, tab.slab])
 
   useEffect(() => {
     shapesRef.current = shapes
@@ -145,12 +164,42 @@ export function Canvas({
   }, [jobShapes])
 
   useEffect(() => {
+    shapePlacementMapRef.current = shapePlacementMap
+  }, [shapePlacementMap])
+
+  useEffect(() => {
     zoomRef.current = zoom
   }, [zoom])
 
   useEffect(() => {
     stagePositionRef.current = stagePosition
   }, [stagePosition])
+
+  // Preload slab images for shapes that have placements (for texture preview in Job tab)
+  useEffect(() => {
+    if (!shapePlacementMap || isSlabTab) return
+
+    const slabsToLoad = new Set<string>()
+    shapePlacementMap.forEach((info) => {
+      if (!slabImagesRef.current.has(info.slab.id)) {
+        slabsToLoad.add(info.slab.id)
+      }
+    })
+
+    slabsToLoad.forEach((slabId) => {
+      const slabInfo = Array.from(shapePlacementMap.values()).find((info) => info.slab.id === slabId)
+      if (!slabInfo) return
+
+      const img = new window.Image()
+      img.crossOrigin = "anonymous"
+      img.onload = () => {
+        if (!isMountedRef.current) return
+        slabImagesRef.current.set(slabId, img)
+        setLoadedSlabImages((prev) => new Set([...prev, slabId]))
+      }
+      img.src = slabInfo.slab.image
+    })
+  }, [shapePlacementMap, isSlabTab])
 
   const getGroupShapeIds = useCallback((shapeId: string): string[] => {
     const shape = shapesRef.current.find((s) => s.id === shapeId)
@@ -331,7 +380,9 @@ export function Canvas({
     const gridLayer = gridLayerRef.current
     if (!gridLayer || !isMountedRef.current) return
 
-    gridLayer.destroyChildren()
+    // Only destroy grid lines and border rect, preserve slab image
+    gridLayer.find('Line').forEach(line => line.destroy())
+    gridLayer.find('Rect').forEach(rect => rect.destroy())
 
     const jobWidthPx = inchesToPixels(jobAreaRef.current.width)
     const jobHeightPx = inchesToPixels(jobAreaRef.current.height)
@@ -403,34 +454,6 @@ export function Canvas({
     gridLayer.batchDraw()
   }, [showGrid, jobArea])
 
-  useEffect(() => {
-    const stage = stageRef.current
-    if (!stage || !isMountedRef.current) return
-
-    const bgLayer = stage.getLayers()[1]
-    if (!bgLayer) return
-
-    bgLayer.destroyChildren()
-
-    if (tab.type === "slab" && tab.slab) {
-      const imageObj = new window.Image()
-      imageObj.crossOrigin = "anonymous"
-      imageObj.src = tab.slab.image
-      imageObj.onload = () => {
-        if (!isMountedRef.current) return
-        const bgImage = new Konva.Image({
-          image: imageObj,
-          x: 0,
-          y: 0,
-          width: canvasSize.width,
-          height: canvasSize.height,
-          opacity: 0.4,
-        })
-        bgLayer.add(bgImage)
-        bgLayer.batchDraw()
-      }
-    }
-  }, [tab, canvasSize])
 
   const isShapeDestroyed = (shape: Konva.Shape): boolean => {
     try {
@@ -911,13 +934,38 @@ export function Canvas({
           }
         }
 
+        // Check if shape has a placement on a slab (for texture preview in Job tab)
+        const placementInfo = !isSlabTab ? shapePlacementMapRef.current?.get(shapeData.id) : null
+        const slabImage = placementInfo ? slabImagesRef.current.get(placementInfo.slab.id) : null
+        
+        // Calculate fill pattern attributes if we have a slab image
+        let fillAttrs: Record<string, unknown> = { fill: shapeData.fill }
+        if (slabImage && placementInfo) {
+          const slabWidthPx = inchesToPixels(placementInfo.slab.dimensions.width)
+          const slabHeightPx = inchesToPixels(placementInfo.slab.dimensions.height)
+          const scaleX = slabWidthPx / slabImage.width
+          const scaleY = slabHeightPx / slabImage.height
+          
+          fillAttrs = {
+            fill: undefined,
+            fillPatternImage: slabImage,
+            fillPatternScale: { x: scaleX, y: scaleY },
+            fillPatternOffset: { 
+              x: placementInfo.placement.x / scaleX, 
+              y: placementInfo.placement.y / scaleY 
+            },
+            fillPatternRotation: -placementInfo.placement.rotation,
+            fillPatternRepeat: 'repeat',
+          }
+        }
+
         if (shapeData.type === "rectangle") {
           konvaShape.setAttrs({
             x: shapeData.x,
             y: shapeData.y,
             width: shapeData.width,
             height: shapeData.height,
-            fill: shapeData.fill,
+            ...fillAttrs,
             stroke: shapeData.stroke,
             strokeWidth: shapeData.strokeWidth,
             rotation: shapeData.rotation,
@@ -928,7 +976,7 @@ export function Canvas({
             y: shapeData.y + shapeData.height / 2,
             radiusX: shapeData.width / 2,
             radiusY: shapeData.height / 2,
-            fill: shapeData.fill,
+            ...fillAttrs,
             stroke: shapeData.stroke,
             strokeWidth: shapeData.strokeWidth,
             rotation: shapeData.rotation,
@@ -939,7 +987,7 @@ export function Canvas({
             x: shapeData.x + shapeData.width / 2,
             y: shapeData.y + shapeData.height / 2,
             radius: radius,
-            fill: shapeData.fill,
+            ...fillAttrs,
             stroke: shapeData.stroke,
             strokeWidth: shapeData.strokeWidth,
             rotation: shapeData.rotation,
@@ -949,7 +997,7 @@ export function Canvas({
     })
 
     layer.batchDraw()
-  }, [shapes, groups, snapToGridValue, getGroupShapeIds])
+  }, [shapes, groups, snapToGridValue, getGroupShapeIds, isSlabTab, loadedSlabImages])
 
   useEffect(() => {
     const transformer = transformerRef.current
@@ -1430,6 +1478,14 @@ export function Canvas({
             <p className="text-xs mt-1">Drag shapes from the Job Shapes panel on the right</p>
           </div>
         </div>
+      )}
+
+      {selectedPlacementData && (
+        <CutShapePreview
+          slab={selectedPlacementData.slab}
+          placement={selectedPlacementData.placement}
+          shape={selectedPlacementData.shape}
+        />
       )}
     </div>
   )
